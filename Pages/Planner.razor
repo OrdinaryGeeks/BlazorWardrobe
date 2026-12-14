@@ -1,0 +1,151 @@
+@page "/outfit"
+@using System.Globalization
+@inject WardrobeService Wardrobe
+
+<PageTitle>Outfit planner</PageTitle>
+
+<h1>Outfit</h1>
+
+<div class="planner-layout">
+    <section class="calendar card">
+        <div class="cal-header">
+            <button class="btn small" @onclick="() => ChangeMonth(-1)">‹</button>
+            <h2>@_month.ToString("MMMM yyyy", CultureInfo.CurrentCulture)</h2>
+            <button class="btn small" @onclick="() => ChangeMonth(1)">›</button>
+        </div>
+        <button class="btn small today-btn" @onclick="GoToToday">Today</button>
+
+        <div class="cal-grid">
+            @foreach (var dayName in DayNames)
+            {
+                <div class="cal-dayname">@dayName</div>
+            }
+            @foreach (var date in CalendarDays())
+            {
+                var scheduled = Wardrobe.GetScheduled(date);
+                var outfit = scheduled is null ? null : Wardrobe.GetOutfit(scheduled.OutfitId);
+                <button class="cal-day @(date.Month != _month.Month ? "other" : "") @(date == Today ? "today" : "") @(date == _selected ? "selected" : "")"
+                        @onclick="() => Select(date)">
+                    <span class="cal-num">@date.Day</span>
+                    @if (outfit is not null)
+                    {
+                        <span class="cal-dot" title="@outfit.Name">👗</span>
+                    }
+                </button>
+            }
+        </div>
+    </section>
+
+    <section class="day-panel card">
+        <h2>@_selected.ToString("dddd, MMMM d", CultureInfo.CurrentCulture)</h2>
+
+        @{
+            var current = Wardrobe.GetScheduled(_selected);
+            var currentOutfit = current is null ? null : Wardrobe.GetOutfit(current.OutfitId);
+        }
+
+        @if (currentOutfit is not null)
+        {
+            <div class="planned">
+                <Mannequin Pieces="currentOutfit.Pieces" />
+                <div>
+                    <p class="planned-name">@currentOutfit.Name</p>
+                    @if (!string.IsNullOrWhiteSpace(current!.Note))
+                    {
+                        <p class="hint">@current.Note</p>
+                    }
+                    <div class="row">
+                        <a class="btn" href="@($"mirror?outfit={currentOutfit.Id}")">Edit in Mirror</a>
+                        <button class="btn" @onclick="Unschedule">Remove</button>
+                    </div>
+                </div>
+            </div>
+        }
+        else
+        {
+            <p class="empty">No outfit planned for this day.</p>
+        }
+
+        @if (Wardrobe.Outfits.Count == 0)
+        {
+            <p class="empty">You don't have any saved outfits. <a href="mirror">Make one in the Mirror.</a></p>
+        }
+        else
+        {
+            <h3>@(currentOutfit is null ? "Plan an outfit" : "Swap outfit")</h3>
+            <input class="text" placeholder="Note (optional), e.g. Team dinner" @bind="_note" />
+            <div class="outfit-list">
+                @foreach (var outfit in Wardrobe.Outfits)
+                {
+                    <div class="outfit-card @(outfit.Id == currentOutfit?.Id ? "active" : "")">
+                        <button class="outfit-open" @onclick="() => Assign(outfit)">
+                            <Mannequin Pieces="outfit.Pieces" Compact="true" />
+                            <span>@outfit.Name</span>
+                        </button>
+                    </div>
+                }
+            </div>
+        }
+
+        @{ var upcoming = Wardrobe.Schedule.Where(s => s.Date >= Today).OrderBy(s => s.Date).Take(7).ToList(); }
+        @if (upcoming.Count > 0)
+        {
+            <h3>Coming up</h3>
+            <ul class="upcoming">
+                @foreach (var s in upcoming)
+                {
+                    <li @onclick="() => Select(s.Date)">
+                        <strong>@s.Date.ToString("ddd MMM d", CultureInfo.CurrentCulture)</strong>
+                        <span>@(Wardrobe.GetOutfit(s.OutfitId)?.Name)</span>
+                    </li>
+                }
+            </ul>
+        }
+    </section>
+</div>
+
+@code {
+    private static DateOnly Today => DateOnly.FromDateTime(DateTime.Today);
+    private static readonly string[] DayNames = Enumerable.Range(0, 7)
+        .Select(i => CultureInfo.CurrentCulture.DateTimeFormat.AbbreviatedDayNames[((int)FirstDay + i) % 7])
+        .ToArray();
+    private static DayOfWeek FirstDay => CultureInfo.CurrentCulture.DateTimeFormat.FirstDayOfWeek;
+
+    private DateOnly _month = new(Today.Year, Today.Month, 1);
+    private DateOnly _selected = Today;
+    private string _note = "";
+
+    protected override Task OnInitializedAsync() => Wardrobe.EnsureLoadedAsync();
+
+    private IEnumerable<DateOnly> CalendarDays()
+    {
+        var offset = ((int)_month.DayOfWeek - (int)FirstDay + 7) % 7;
+        var start = _month.AddDays(-offset);
+        var weeks = (int)Math.Ceiling((offset + DateTime.DaysInMonth(_month.Year, _month.Month)) / 7.0);
+        return Enumerable.Range(0, weeks * 7).Select(start.AddDays);
+    }
+
+    private void ChangeMonth(int delta) => _month = _month.AddMonths(delta);
+
+    private void GoToToday()
+    {
+        _month = new DateOnly(Today.Year, Today.Month, 1);
+        Select(Today);
+    }
+
+    private void Select(DateOnly date)
+    {
+        _selected = date;
+        _month = new DateOnly(date.Year, date.Month, 1);
+        _note = Wardrobe.GetScheduled(date)?.Note ?? "";
+    }
+
+    private Task Assign(Outfit outfit) =>
+        Wardrobe.ScheduleOutfitAsync(_selected, outfit.Id, string.IsNullOrWhiteSpace(_note) ? null : _note.Trim());
+
+    private async Task Unschedule()
+    {
+        await Wardrobe.UnscheduleAsync(_selected);
+        _note = "";
+    }
+}

@@ -1,0 +1,159 @@
+@page "/mirror"
+@inject WardrobeService Wardrobe
+
+<PageTitle>Mirror</PageTitle>
+
+<h1>Mirror</h1>
+
+<div class="mirror-layout">
+    <div class="mirror-frame">
+        <Mannequin Pieces="_pieces" />
+        @if (_pieces.Count > 0)
+        {
+            <button class="btn small clear-btn" @onclick="ClearAll">Undress</button>
+        }
+    </div>
+
+    <div class="mirror-controls">
+        <div class="chips">
+            @foreach (var c in CategoryInfo.All)
+            {
+                <button class="chip @(_slot == c ? "active" : "") @(_pieces.ContainsKey(c) ? "worn-chip" : "")" @onclick="() => _slot = c">
+                    @CategoryInfo.Icon(c) @c
+                </button>
+            }
+        </div>
+
+        @{ var options = Wardrobe.Items.Where(i => i.Category == _slot).ToList(); }
+        @if (options.Count == 0)
+        {
+            <p class="empty">No @_slot items yet. <a href="">Add some in the Closet.</a></p>
+        }
+        else
+        {
+            <div class="strip">
+                @foreach (var item in options)
+                {
+                    var worn = _pieces.TryGetValue(_slot, out var id) && id == item.Id;
+                    <button class="strip-item @(worn ? "selected" : "")" title="@item.Name" @onclick="() => Toggle(item)">
+                        <img src="@item.ImageDataUrl" alt="@item.Name" />
+                    </button>
+                }
+            </div>
+            <p class="hint">Tap an item to put it on the model; tap it again to take it off.</p>
+        }
+
+        <section class="card">
+            <h2>@(_editingId is null ? "Save this outfit" : "Editing saved outfit")</h2>
+            <input class="text" placeholder="Outfit name, e.g. Friday casual" @bind="_name" />
+            <div class="row">
+                <button class="btn primary" disabled="@(_pieces.Count == 0)" @onclick="() => Save(asNew: false)">
+                    @(_editingId is null ? "Save outfit" : "Update outfit")
+                </button>
+                @if (_editingId is not null)
+                {
+                    <button class="btn" disabled="@(_pieces.Count == 0)" @onclick="() => Save(asNew: true)">Save as new</button>
+                    <button class="btn" @onclick="ClearAll">New outfit</button>
+                }
+            </div>
+            @if (_message is not null)
+            {
+                <p class="success">@_message</p>
+            }
+        </section>
+
+        @if (Wardrobe.Outfits.Count > 0)
+        {
+            <h2>Saved outfits</h2>
+            <div class="outfit-list">
+                @foreach (var outfit in Wardrobe.Outfits)
+                {
+                    <div class="outfit-card @(outfit.Id == _editingId ? "active" : "")">
+                        <button class="outfit-open" @onclick="() => Load(outfit)">
+                            <Mannequin Pieces="outfit.Pieces" Compact="true" />
+                            <span>@outfit.Name</span>
+                        </button>
+                        <button class="tile-delete" title="Delete outfit" @onclick="() => DeleteOutfit(outfit)">✕</button>
+                    </div>
+                }
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    [SupplyParameterFromQuery(Name = "outfit")] public Guid? OutfitParam { get; set; }
+
+    private Dictionary<ClothingCategory, Guid> _pieces = new();
+    private ClothingCategory _slot = ClothingCategory.Top;
+    private Guid? _editingId;
+    private string _name = "";
+    private string? _message;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Wardrobe.EnsureLoadedAsync();
+        if (OutfitParam is Guid id && Wardrobe.GetOutfit(id) is { } outfit)
+            Load(outfit);
+    }
+
+    private void Toggle(ClothingItem item)
+    {
+        _message = null;
+        if (_pieces.TryGetValue(item.Category, out var current) && current == item.Id)
+        {
+            _pieces.Remove(item.Category);
+            return;
+        }
+
+        _pieces[item.Category] = item.Id;
+
+        // A dress replaces separates, and separates replace a dress.
+        if (item.Category == ClothingCategory.Dress)
+        {
+            _pieces.Remove(ClothingCategory.Top);
+            _pieces.Remove(ClothingCategory.Bottom);
+        }
+        else if (item.Category is ClothingCategory.Top or ClothingCategory.Bottom)
+        {
+            _pieces.Remove(ClothingCategory.Dress);
+        }
+    }
+
+    private void Load(Outfit outfit)
+    {
+        _pieces = new Dictionary<ClothingCategory, Guid>(outfit.Pieces);
+        _editingId = outfit.Id;
+        _name = outfit.Name;
+        _message = null;
+    }
+
+    private void ClearAll()
+    {
+        _pieces.Clear();
+        _editingId = null;
+        _name = "";
+        _message = null;
+    }
+
+    private async Task Save(bool asNew)
+    {
+        var name = string.IsNullOrWhiteSpace(_name) ? $"Outfit {Wardrobe.Outfits.Count + 1}" : _name.Trim();
+        var outfit = new Outfit
+        {
+            Id = asNew || _editingId is null ? Guid.NewGuid() : _editingId.Value,
+            Name = name,
+            Pieces = new Dictionary<ClothingCategory, Guid>(_pieces)
+        };
+        await Wardrobe.SaveOutfitAsync(outfit);
+        _editingId = outfit.Id;
+        _name = name;
+        _message = $"Saved \"{name}\". Schedule it on the Outfit page.";
+    }
+
+    private async Task DeleteOutfit(Outfit outfit)
+    {
+        await Wardrobe.DeleteOutfitAsync(outfit.Id);
+        if (_editingId == outfit.Id) ClearAll();
+    }
+}

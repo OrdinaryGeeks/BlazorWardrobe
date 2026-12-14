@@ -1,0 +1,139 @@
+@page "/"
+@inject WardrobeService Wardrobe
+
+<PageTitle>Closet</PageTitle>
+
+<h1>Closet</h1>
+
+<section class="card">
+    <h2>Add clothing</h2>
+
+    <label class="capture">
+        <InputFile OnChange="OnPhotoSelected" accept="image/*" capture="environment" />
+        @if (_previewUrl is null)
+        {
+            <span class="capture-empty">📷<br />Take or choose a photo</span>
+        }
+        else
+        {
+            <img src="@_previewUrl" alt="New item preview" />
+        }
+    </label>
+
+    @if (_previewUrl is not null)
+    {
+        <p class="label">Category</p>
+        <div class="chips">
+            @foreach (var c in CategoryInfo.All)
+            {
+                <button type="button" class="chip @(_newCategory == c ? "active" : "")" @onclick="() => _newCategory = c">
+                    @CategoryInfo.Icon(c) @c
+                </button>
+            }
+        </div>
+
+        <input class="text" placeholder="Name (optional), e.g. Blue denim jacket" @bind="_newName" />
+
+        <div class="row">
+            <button class="btn primary" disabled="@(_newCategory is null)" @onclick="SaveItem">Save to closet</button>
+            <button class="btn" @onclick="ResetForm">Cancel</button>
+        </div>
+    }
+
+    @if (_error is not null)
+    {
+        <p class="error">@_error</p>
+    }
+</section>
+
+<section>
+    <div class="chips filter">
+        <button class="chip @(_filter is null ? "active" : "")" @onclick="() => _filter = null">All (@Wardrobe.Items.Count)</button>
+        @foreach (var c in CategoryInfo.All)
+        {
+            var count = Wardrobe.Items.Count(i => i.Category == c);
+            <button class="chip @(_filter == c ? "active" : "")" @onclick="() => _filter = c">@CategoryInfo.Icon(c) @c (@count)</button>
+        }
+    </div>
+
+    @if (!FilteredItems.Any())
+    {
+        <p class="empty">No clothing here yet. Take a photo above to add some.</p>
+    }
+    else
+    {
+        <div class="grid">
+            @foreach (var item in FilteredItems)
+            {
+                <div class="tile">
+                    <img src="@item.ImageDataUrl" alt="@item.Name" />
+                    <div class="tile-info">
+                        <span class="tile-name">@(string.IsNullOrWhiteSpace(item.Name) ? item.Category.ToString() : item.Name)</span>
+                        <span class="tile-cat">@CategoryInfo.Icon(item.Category) @item.Category</span>
+                    </div>
+                    <button class="tile-delete" title="Delete" @onclick="() => DeleteItem(item)">✕</button>
+                </div>
+            }
+        </div>
+    }
+</section>
+
+@code {
+    private string? _previewUrl;
+    private ClothingCategory? _newCategory;
+    private string _newName = "";
+    private ClothingCategory? _filter;
+    private string? _error;
+
+    private IEnumerable<ClothingItem> FilteredItems =>
+        Wardrobe.Items.Where(i => _filter is null || i.Category == _filter).OrderByDescending(i => i.AddedOn);
+
+    protected override Task OnInitializedAsync() => Wardrobe.EnsureLoadedAsync();
+
+    private async Task OnPhotoSelected(InputFileChangeEventArgs e)
+    {
+        _error = null;
+        try
+        {
+            // Downscale in the browser so photos fit in local storage.
+            var resized = await e.File.RequestImageFileAsync("image/jpeg", 480, 640);
+            await using var stream = resized.OpenReadStream(maxAllowedSize: 5 * 1024 * 1024);
+            using var ms = new MemoryStream();
+            await stream.CopyToAsync(ms);
+            _previewUrl = $"data:image/jpeg;base64,{Convert.ToBase64String(ms.ToArray())}";
+        }
+        catch (Exception ex)
+        {
+            _error = $"Couldn't read that photo: {ex.Message}";
+        }
+    }
+
+    private async Task SaveItem()
+    {
+        if (_previewUrl is null || _newCategory is null) return;
+        try
+        {
+            await Wardrobe.AddItemAsync(new ClothingItem
+            {
+                Name = _newName.Trim(),
+                Category = _newCategory.Value,
+                ImageDataUrl = _previewUrl
+            });
+            ResetForm();
+        }
+        catch (JSException)
+        {
+            _error = "Storage is full. Delete some items to make room.";
+            Wardrobe.Items.RemoveAll(i => i.ImageDataUrl == _previewUrl);
+        }
+    }
+
+    private void ResetForm()
+    {
+        _previewUrl = null;
+        _newCategory = null;
+        _newName = "";
+    }
+
+    private Task DeleteItem(ClothingItem item) => Wardrobe.DeleteItemAsync(item.Id);
+}
